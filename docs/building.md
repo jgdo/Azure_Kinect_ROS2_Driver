@@ -1,65 +1,89 @@
-# Building the Azure Kinect ROS Driver
+# Building the Azure Kinect ROS 2 Driver (ROS 2 Lyrical)
 
-## Pre-requisites
+## Prerequisites
 
-Before trying to build the Azure Kinect ROS Driver, you will need to install two required dependencies:
+Before building `azure_kinect_ros_driver`, install the following dependencies:
 
-- ROS2 Foxy (Ubuntu 20.04 or Windows 10)
-- Azure Kinect Sensor SDK
+- **Ubuntu 26.04 (Resolute)** with **ROS 2 Lyrical**
+- **Azure Kinect Sensor SDK (`libk4a1.4`, `libk4a1.4-dev`)**
 
-### ROS
+### 1. ROS 2 Lyrical Dependencies
 
-Follow the [installation instructions](https://index.ros.org/doc/ros2/Installation/Foxy/) for your operating system of choice: [Ubuntu](https://index.ros.org/doc/ros2/Installation/Foxy/) (be sure to install [colcon](https://index.ros.org/doc/ros2/Tutorials/Colcon-Tutorial/#install-colcon)), or [Windows](https://ms-iot.github.io/ROSOnWindows/GettingStarted/SetupRos2.html) to install ROS2. Verify that ROS2 is working and that you can build sample projects in your workspace before trying to build the Azure Kinect ROS Driver.
+Follow the [ROS 2 Lyrical installation instructions](https://docs.ros.org/en/lyrical/Installation.html) and install the required ROS 2 packages:
 
-### Azure Kinect Sensor SDK
-
-If you are using Windows 10, follow the [installation instructions](https://github.com/microsoft/Azure-Kinect-Sensor-SDK/blob/develop/docs/usage.md#Installation) in the Azure Kinect Sensor SDK repo to install the sensor SDK for your platform. 
-If you are using Ubuntu 20.04 the provided installation instructions will have to be modified as the binaries are not installable through the repository yet, [follow these steps](https://github.com/microsoft/Azure-Kinect-Sensor-SDK/issues/1263#issuecomment-710698591) for a work around. Be sure to [setup udev rules](https://github.com/microsoft/Azure-Kinect-Sensor-SDK/blob/develop/docs/usage.md#linux-device-setup) to use the Azure Kinect SDK without being 'root'. 
-
-The Azure Kinect ROS Driver includes CMake files which will try to locate the Azure Kinect Sensor SDK. Installing the SDK in a non-default location will result in compile failures when CMake is unable to locate the SDK.
-
-The Azure Kinect ROS Driver requires version of v1.1.0 of the Azure Kinect Sensor SDK to compile.
-
-#### Alternate SDK Installation
-
-Instead of installing the Azure Kinect Sensor SDK to the system path (using the `.msi` installer on Windows or the `.deb` installer on Ubuntu) you can extract the SDK the `.\ext\sdk` folder. You should have the following folder structure after extracting the SDK into `.\ext\sdk`:
-
-```
-.\ext\sdk\
-          bin\
-          include\
-          lib\
+```bash
+sudo apt update
+sudo apt install -y \
+  ros-lyrical-angles \
+  ros-lyrical-cv-bridge \
+  ros-lyrical-geometry-msgs \
+  ros-lyrical-image-transport \
+  ros-lyrical-joint-state-publisher \
+  ros-lyrical-robot-state-publisher \
+  ros-lyrical-sensor-msgs \
+  ros-lyrical-std-msgs \
+  ros-lyrical-tf2 \
+  ros-lyrical-tf2-geometry-msgs \
+  ros-lyrical-tf2-ros \
+  ros-lyrical-visualization-msgs \
+  ros-lyrical-xacro
 ```
 
-Please note that the Azure Kinect Sensor SDK zip files do not contain the depth engine shared library. You will need to acquire a version of the depth engine shared library and place it in the .\ext\sdk\bin folder so that it can be consumed by the build system. Failing to download the depth engine when using an extracted SDK will result in the node crashing on launch.
+### 2. Azure Kinect Sensor SDK (Ubuntu 26.04)
 
-For more information, please consult the [Azure Kinect Sensor SDK usage guide](https://github.com/microsoft/Azure-Kinect-Sensor-SDK/blob/develop/docs/usage.md).
+Microsoft only published Ubuntu 18.04 `.deb` packages for the Azure Kinect Sensor SDK (`1.4.1`), which includes the proprietary `libdepthengine.so.2.0` binary. Those `.deb` packages still install cleanly on Ubuntu 26.04 (together with `libsoundio1` if you also want `k4a-tools` such as `k4aviewer` and `k4arecorder`):
+
+```bash
+mkdir -p /tmp/azure_kinect_debs && cd /tmp/azure_kinect_debs
+
+curl -fLO https://packages.microsoft.com/ubuntu/18.04/prod/pool/main/libk/libk4a1.4/libk4a1.4_1.4.1_amd64.deb
+curl -fLO https://packages.microsoft.com/ubuntu/18.04/prod/pool/main/libk/libk4a1.4-dev/libk4a1.4-dev_1.4.1_amd64.deb
+curl -fLO https://packages.microsoft.com/ubuntu/18.04/prod/pool/main/k/k4a-tools/k4a-tools_1.4.1_amd64.deb
+curl -fLO http://ftp.de.debian.org/debian/pool/main/libs/libsoundio/libsoundio1_1.1.0-1_amd64.deb
+curl -fLO https://raw.githubusercontent.com/microsoft/Azure-Kinect-Sensor-SDK/develop/scripts/99-k4a.rules
+
+# Install SDK packages (accepting the Microsoft EULA)
+sudo ACCEPT_EULA=Y apt-get install -y \
+  ./libsoundio1_1.1.0-1_amd64.deb \
+  ./libk4a1.4_1.4.1_amd64.deb \
+  ./libk4a1.4-dev_1.4.1_amd64.deb \
+  ./k4a-tools_1.4.1_amd64.deb
+
+# Install udev rules to access the device without root
+sudo cp 99-k4a.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+Unplug and replug the Azure Kinect DK after installing the udev rules so permissions take effect. Ensure the camera is connected to a **USB 3.0+ (SuperSpeed)** port using a USB 3 cable and its external power supply.
+
+#### Alternate SDK Installation (`ext/sdk`)
+
+Instead of installing the SDK system-wide, you can place the extracted SDK files (including `libdepthengine.so.*`) into `./ext/sdk` inside this package with `bin/`, `include/`, and `lib/` subdirectories.
 
 ## Compiling
 
-Once the Azure Kinect Sensor SDK has been installed, the ROS node can be built using `colcon build`. Please note that you may need to run `colcon build --force-cmake-configure` to update the SDK binaries which are copied into the ROS output folders.
+Clone the `lyrical` branch into your ROS 2 workspace's `src/` folder and build with `colcon`:
 
-#### Windows 10 platform:
-Open a terminal and navigate to your workspace:
-```
-c:\opt\ros\foxy\x64\setup.bat
-git clone https://github.com/microsoft/Azure_Kinect_ROS_Driver.git -b foxy-devel
-pip3 install xacro
-cd Azure_Kinect_ROS_Driver
-colcon build 
-install\setup.bat
-```
-#### Ubuntu 20.04 platform:
-Open a terminal and navigate to your workspace:
-```
-source /opt/ros/foxy/setup.bash
-git clone https://github.com/microsoft/Azure_Kinect_ROS_Driver.git -b foxy-devel
-pip3 install xacro
-sudo apt install ros-foxy-joint-state-publisher
-cd Azure_Kinect_ROS_Driver
-colcon build 
+```bash
+cd ~/colcon_ws/src
+git clone -b lyrical git@github.com:jgdo/Azure_Kinect_ROS2_Driver.git
+
+cd ~/colcon_ws
+source /opt/ros/lyrical/setup.bash
+colcon build --packages-select azure_kinect_ros_driver
 source install/setup.bash
 ```
 
-## Troubleshooting 
-- If you are having trouble verfying Azure Kinect image streams using the k4aviewer, [try updating the drivers for your graphics card.](https://github.com/microsoft/Azure-Kinect-Sensor-SDK/issues/918). 
+> Note: You may need `colcon build --packages-select azure_kinect_ros_driver --cmake-clean-cache` if you change where the K4A SDK is installed.
+
+## Troubleshooting
+
+- **USB speed / device not streaming:** Run `lsusb -t` and verify the Azure Kinect DK is enumerated at `5000M` (USB 3.0 SuperSpeed) with `045e:097a` (Generic Superspeed Hub). If it only shows `480M` (`045e:097b`), switch to a USB 3.0 port or USB 3 data cable.
+- **USB permissions:** Run `ls -la /dev/bus/usb/<bus>/<dev>` for the `045e:097*` devices and confirm they are `crw-rw-rw-` (`plugdev`). Replug the camera if rules were just installed.
+- **OpenGL 4.4 context error (`error code: 207`):** `libdepthengine.so.2.0` requires a local OpenGL 4.4+ GLX context. Running over SSH with X11 forwarding (`DISPLAY=localhost:...`) or without `DISPLAY` will fail to initialize the depth/transform engine. Run from a local desktop session, or over SSH point `DISPLAY` and `XAUTHORITY` to the local display:
+  ```bash
+  DISPLAY=:0 XAUTHORITY=$(ls /run/user/$(id -u)/.mutter-Xwaylandauth.* | head -n 1) \
+    ros2 launch azure_kinect_ros_driver driver.launch.py
+  ```
+- **Graphics drivers:** If `k4aviewer` fails to display streams locally, check `glxinfo -B` to verify OpenGL 4.4+ support and update your graphics drivers if needed.

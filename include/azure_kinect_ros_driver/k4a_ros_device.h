@@ -7,6 +7,7 @@
 // System headers
 //
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -52,7 +53,7 @@ class K4AROSDevice : public rclcpp::Node
 
   void getRgbCameraInfo(sensor_msgs::msg::CameraInfo& camera_info);
 
-  k4a_result_t getDepthFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& depth_frame, bool rectified);
+  k4a_result_t getDepthFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& depth_frame, bool rectified = false);
 
   k4a_result_t getPointCloud(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::PointCloud2>& point_cloud);
 
@@ -61,7 +62,7 @@ class K4AROSDevice : public rclcpp::Node
 
   k4a_result_t getImuFrame(const k4a_imu_sample_t& capture, std::shared_ptr<sensor_msgs::msg::Imu>& imu_frame);
 
-  k4a_result_t getRbgFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& rgb_frame, bool rectified);
+  k4a_result_t getRbgFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& rgb_frame, bool rectified = false);
   k4a_result_t getJpegRgbFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::CompressedImage>& jpeg_image);
 
   k4a_result_t getIrFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& ir_image);
@@ -114,6 +115,8 @@ class K4AROSDevice : public rclcpp::Node
 
   void printTimestampDebugMessage(const std::string& name, const rclcpp::Time& timestamp);
 
+
+  std::unique_ptr<image_transport::ImageTransport> image_transport_;
 
   image_transport::Publisher rgb_raw_publisher_;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr rgb_jpeg_publisher_;

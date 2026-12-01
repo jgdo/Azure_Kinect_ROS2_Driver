@@ -26,8 +26,8 @@ def to_urdf(xacro_path, urdf_path=None):
     # open and process file
     doc = xacro.process_file(xacro_path)
     # open the output file
-    out = xacro.open_output(urdf_path)
-    out.write(doc.toprettyxml(indent='  '))
+    with xacro.open_output(urdf_path) as out:
+        out.write(doc.toprettyxml(indent='  '))
 
     return urdf_path  # Return path to the urdf file
 

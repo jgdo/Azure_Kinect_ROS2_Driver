@@ -1,13 +1,16 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.10)
 project(azure_kinect_ros_driver LANGUAGES C CXX)
+
+# Needed for CMake 4+ to parse older imported target files shipped in libk4a1.4-dev
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 list(INSERT CMAKE_MODULE_PATH 0 ${CMAKE_CURRENT_LIST_DIR}/cmake)
 
 if(NOT CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 14)
+  set(CMAKE_CXX_STANDARD 17)
 endif()
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
@@ -45,17 +48,6 @@ add_executable(${PROJECT_NAME}_node
   src/k4a_ros_device_params.cpp
   src/k4a_calibration_transform_data.cpp
   )
-
-ament_target_dependencies(${PROJECT_NAME}_node rclcpp 
-  std_msgs 
-  sensor_msgs
-  visualization_msgs
-  image_transport
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
-  cv_bridge
-  angles)
 
 ## Rename C++ executable without prefix
 ## The above recommended prefix causes long target names, the following renames the
@@ -102,6 +94,17 @@ include(Installk4a)
 include_directories(include)
 
 target_link_libraries(${PROJECT_NAME}_node
+  rclcpp::rclcpp
+  ${std_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  ${visualization_msgs_TARGETS}
+  image_transport::image_transport
+  tf2::tf2
+  tf2_ros::tf2_ros
+  tf2_geometry_msgs::tf2_geometry_msgs
+  ${geometry_msgs_TARGETS}
+  cv_bridge::cv_bridge
+  angles::angles
   ${K4A_LIBS}
 )
 
@@ -109,14 +112,8 @@ target_link_libraries(${PROJECT_NAME}_node
 ## Install ##
 #############
 
-# all install targets should use catkin DESTINATION variables
-# See http://ros.org/doc/api/catkin/html/adv_user_guide/variables.html
-
 ## Mark executables and/or libraries for installation
 install(TARGETS ${PROJECT_NAME}_node
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
-  RUNTIME DESTINATION bin
   DESTINATION lib/${PROJECT_NAME}
 )
 

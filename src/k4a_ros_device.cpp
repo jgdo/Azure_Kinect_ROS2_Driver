@@ -7,14 +7,17 @@
 
 // System headers
 //
-#include <thread>
+#include <cfloat>
+#include <cmath>
 #include <iomanip>
+#include <limits>
+#include <thread>
 #include <unordered_map>
 
 // Library headers
 //
 #include <angles/angles.h>
-#include <cv_bridge/cv_bridge.h>
+#include <cv_bridge/cv_bridge.hpp>
 #include <k4a/k4a.h>
 #include <sensor_msgs/distortion_models.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -44,21 +47,22 @@ K4AROSDevice::K4AROSDevice()
     k4abt_tracker_queue_size_(0),
 #endif
     // clang-format on
+    running_(false),
     last_capture_time_usec_(0),
     last_imu_time_usec_(0),
     imu_stream_end_of_file_(false)
 {
   // Declare an image transport
-  auto image_transport_ = new image_transport::ImageTransport(static_cast<rclcpp::Node::SharedPtr>(this));
+  image_transport_ = std::make_unique<image_transport::ImageTransport>(
+      image_transport::RequiredInterfaces(*this));
 
   // Declare depth topics
   static const std::string depth_raw_topic = "depth/image_raw";
   static const std::string depth_rect_topic = "depth_to_rgb/image_raw";
-  static const std::string compressed_format = "/compressed/format";
-  static const std::string compressed_png_level = "/compressed/png_level";
 
   // Declare node parameters
   this->declare_parameter("depth_enabled", rclcpp::ParameterValue(true));
+  this->declare_parameter("depth_unit", rclcpp::ParameterValue(sensor_msgs::image_encodings::TYPE_16UC1));
   this->declare_parameter("depth_mode", rclcpp::ParameterValue("NFOV_UNBINNED"));
   this->declare_parameter("color_enabled", rclcpp::ParameterValue(false));
   this->declare_parameter("color_format", rclcpp::ParameterValue("bgra"));
@@ -67,6 +71,7 @@ K4AROSDevice::K4AROSDevice()
   this->declare_parameter("point_cloud", rclcpp::ParameterValue(true));
   this->declare_parameter("rgb_point_cloud", rclcpp::ParameterValue(false));
   this->declare_parameter("point_cloud_in_depth_frame", rclcpp::ParameterValue(true));
+  this->declare_parameter("tf_prefix", rclcpp::ParameterValue(""));
   this->declare_parameter("sensor_sn", rclcpp::ParameterValue(""));
   this->declare_parameter("recording_file", rclcpp::ParameterValue(""));
   this->declare_parameter("recording_loop_enabled", rclcpp::ParameterValue(false));
@@ -251,9 +256,6 @@ K4AROSDevice::K4AROSDevice()
   }
   rgb_raw_camerainfo_publisher_ = this->create_publisher<CameraInfo>("rgb/camera_info", 1);
 
-  depth_raw_publisher_ = image_transport_->advertise("depth/image_raw", 1, true);
-  depth_raw_camerainfo_publisher_ = this->create_publisher<CameraInfo>("depth/camera_info", 1);
-
   depth_raw_publisher_ = image_transport_->advertise(depth_raw_topic, 1, true);
   depth_raw_camerainfo_publisher_ = this->create_publisher<CameraInfo>("depth/camera_info", 1);
 
@@ -288,20 +290,29 @@ K4AROSDevice::~K4AROSDevice()
 
 #if defined(K4A_BODY_TRACKING)
   // Join the publisher thread
-  RCLCPP_INFO(this->get_logger(),"Joining body publisher thread");
-  body_publisher_thread_.join();
-  RCLCPP_INFO(this->get_logger(),"Body publisher thread joined");
+  if (body_publisher_thread_.joinable())
+  {
+    RCLCPP_INFO(this->get_logger(),"Joining body publisher thread");
+    body_publisher_thread_.join();
+    RCLCPP_INFO(this->get_logger(),"Body publisher thread joined");
+  }
 #endif
 
   // Join the publisher thread
-  RCLCPP_INFO(this->get_logger(),"Joining camera publisher thread");
-  frame_publisher_thread_.join();
-  RCLCPP_INFO(this->get_logger(),"Camera publisher thread joined");
+  if (frame_publisher_thread_.joinable())
+  {
+    RCLCPP_INFO(this->get_logger(),"Joining camera publisher thread");
+    frame_publisher_thread_.join();
+    RCLCPP_INFO(this->get_logger(),"Camera publisher thread joined");
+  }
 
   // Join the publisher thread
-  RCLCPP_INFO(this->get_logger(),"Joining IMU publisher thread");
-  imu_publisher_thread_.join();
-  RCLCPP_INFO(this->get_logger(),"IMU publisher thread joined");
+  if (imu_publisher_thread_.joinable())
+  {
+    RCLCPP_INFO(this->get_logger(),"Joining IMU publisher thread");
+    imu_publisher_thread_.join();
+    RCLCPP_INFO(this->get_logger(),"IMU publisher thread joined");
+  }
 
   stopCameras();
   stopImu();
@@ -321,6 +332,12 @@ K4AROSDevice::~K4AROSDevice()
 
 k4a_result_t K4AROSDevice::startCameras()
 {
+  if (!k4a_device_ && !k4a_playback_handle_)
+  {
+    RCLCPP_ERROR(this->get_logger(), "No K4A device or recording opened. Cannot start cameras!");
+    return K4A_RESULT_FAILED;
+  }
+
   k4a_device_configuration_t k4a_configuration = K4A_DEVICE_CONFIG_INIT_DISABLE_ALL;
   k4a_result_t result = params_.GetDeviceConfig(&k4a_configuration);
 
@@ -410,7 +427,7 @@ void K4AROSDevice::stopImu()
 }
 
 k4a_result_t K4AROSDevice::getDepthFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& depth_image,
-                                          bool rectified = false)
+                                          bool rectified)
 {
   k4a::image k4a_depth_frame = capture.get_depth_image();
 
@@ -509,7 +526,7 @@ k4a_result_t K4AROSDevice::getJpegRgbFrame(const k4a::capture& capture, std::sha
 }
 
 k4a_result_t K4AROSDevice::getRbgFrame(const k4a::capture& capture, std::shared_ptr<sensor_msgs::msg::Image>& rgb_image,
-                                       bool rectified = false)
+                                       bool rectified)
 {
   k4a::image k4a_bgra_frame = capture.get_color_image();
 
@@ -872,6 +889,9 @@ void K4AROSDevice::framePublisherThread()
   const std::chrono::milliseconds regularFrameWaitTime = std::chrono::milliseconds(1000 * 5 / params_.fps);
   std::chrono::milliseconds waitTime = firstFrameWaitTime;
 
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(shared_from_this());
+
   while (running_ && rclcpp::ok())
   {
     if (k4a_device_)
@@ -1173,7 +1193,7 @@ void K4AROSDevice::framePublisherThread()
       }
     }
 
-    rclcpp::spin_some(shared_from_this());
+    executor.spin_some();
     loop_rate.sleep();
   }
 }
